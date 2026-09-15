@@ -15,9 +15,12 @@
 - **Rules Compliance:** Punctuation and spacing within the codebase conform to specific styling guidelines (e.g., spaces inside parentheses/brackets). Backups of core files are strictly managed.
 
 ## Current Feature Status
-- **Local Chained Audio Pipeline:** Implemented. Connects `pyaudio`, `faster-whisper` (STT), `ollama` (LLM), and `piper-tts` (TTS).
+- **Local Chained Audio Pipeline:** Implemented. Connects `pyaudio`, `faster-whisper` (STT), `ollama` (LLM), and `piper-tts` (TTS) as the default mode.
+- **Text Mode Bypass (`--text`):** Implemented. Bypasses Whisper and Piper TTS completely, providing immediate terminal text I/O with streamed output.
+- **Voice Selection (`--voice`):** Supports Piper voice switching with automated on-demand download.
+- **Debug Flag (`--debug`):** Hides ALSA/audio driver diagnostics by default and displays them when requested.
 - **Crisis Overrides:** Implemented.
-- **Text-based Interface:** The original `bad.py` remains intact as a fallback/text-only implementation.
+- **Text-based Interface:** `src/main.py --text` and the original `bad.py` remain intact.
 
 ## Known Issues / Constraints
 - **Audio Threading:** The local barge-in implementation relies on stopping the PyAudio stream instantly. This requires a stable microphone and speaker configuration without significant loopback. Echo cancellation is not natively implemented.
