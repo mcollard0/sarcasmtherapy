@@ -1,9 +1,9 @@
 import os;
 import sys;
 import re;
+import argparse;
 import urllib.request;
 from llm import SarcasticTherapist;
-from audio import AudioPipeline;
 
 VOICE_URLS = {
     "en_US-ryan-medium": {
@@ -50,25 +50,70 @@ def ensure_voice_downloaded( voice_name: str, models_dir: str ) -> str:
     return onnx_path;
 
 def main():
-    debug_mode = "--debug" in sys.argv;
-    if ( not debug_mode ):
+    parser = argparse.ArgumentParser(
+        description="SarcasmTherapy: A playfully sarcastic AI therapist companion powered by Ollama.",
+        formatter_class=argparse.RawDescriptionHelpFormatter
+    );
+    parser.add_argument(
+        "--text",
+        action="store_true",
+        help="Bypass the ASR (STT/TTS) audio pipeline and interact purely via terminal text."
+    );
+    parser.add_argument(
+        "--voice",
+        type=str,
+        default="en_US-ryan-medium",
+        help="Select Piper TTS voice name or alias (e.g. 'en_US-ryan-medium', 'ryan', 'lessac'). Default: en_US-ryan-medium."
+    );
+    parser.add_argument(
+        "--debug",
+        action="store_true",
+        help="Enable debug logging (e.g. show underlying ALSA/audio driver diagnostics)."
+    );
+    args = parser.parse_args();
+
+    therapist = SarcasticTherapist();
+
+    # Text-only mode: bypasses audio pipeline, STT, and TTS entirely
+    if ( args.text ):
+        print( "Therapy mode on (Text mode). Type 'exit', 'quit', or 'stop' to end." );
+        print( "\n: Therapy: ", end="", flush=True );
+        for chunk in therapist.initial_greeting_stream():
+            print( chunk, end="", flush=True );
+        print( "\n" );
+
+        try:
+            while True:
+                user_input = input( "?: " ).strip();
+                if ( not user_input ):
+                    continue;
+
+                clean_text = re.sub( r'[^\w\s]', '', user_input.lower() ).strip();
+                if ( clean_text in [ "exit", "quit", "goodbye", "stop" ] ):
+                    print( "\tBye!" );
+                    sys.exit( 0 );
+
+                print( "\n: Therapy: ", end="", flush=True );
+                for chunk in therapist.chat_stream( user_input ):
+                    print( chunk, end="", flush=True );
+                print( "\n" );
+        except ( KeyboardInterrupt, EOFError ):
+            print( "\n\tBye!" );
+            sys.exit( 0 );
+
+    # Default Voice mode (ASR STT/TTS pipeline)
+    from audio import AudioPipeline;
+    
+    if ( not args.debug ):
         print( "Initializing SarcasmTherapy Voice Bot... (Run with --debug to see ALSA logs)" );
     else:
         print( "Initializing SarcasmTherapy Voice Bot in DEBUG mode..." );
     
     models_dir = os.path.join( os.path.dirname( __file__ ), "..", "models" );
-    selected_voice = "en_US-ryan-medium";
-    
-    # Check if a custom --voice argument was supplied
-    for idx, arg in enumerate( sys.argv ):
-        if ( arg == "--voice" and idx + 1 < len( sys.argv ) ):
-            selected_voice = sys.argv[ idx + 1 ];
-    
-    model_path = ensure_voice_downloaded( selected_voice, models_dir );
+    model_path = ensure_voice_downloaded( args.voice, models_dir );
         
     print( f"Using voice: {os.path.basename( model_path )}" );
-    audio_pipeline = AudioPipeline( model_path, debug=debug_mode );
-    therapist = SarcasticTherapist();
+    audio_pipeline = AudioPipeline( model_path, debug=args.debug );
     
     print( "Therapy mode on. Speak into the microphone. (Say 'stop', 'exit', or press Ctrl+C to quit)" );
     
