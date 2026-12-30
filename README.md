@@ -1,6 +1,6 @@
 # Sarcastic AI Therapist 🤖💬
 
-An interactive voice and command-line AI companion built with **Python 3.11**, **faster-whisper** (STT), **Ollama** (`qwen2.5:3b`), and **Piper TTS**. This companion blends active listening and cognitive behavioral therapy (CBT) reframing with a heavy dose of playful sarcasm and wit.
+An interactive voice and command-line AI companion built with **Python 3.11**, **faster-whisper** (STT), **Ollama** (`qwen2.5:3b`), and **Piper TTS**. This companion blends active listening and dialectical behavior therapy (DBT) skills—or cognitive behavioral therapy (CBT) reframing via `config.json`—with a heavy dose of playful sarcasm and wit.
 
 <p align="center">
   <img src="./Screenshot_20260820_102316.png" alt="Therapy Bot Demo 1" />
@@ -81,6 +81,8 @@ python src/main.py
 To bypass audio input/output and chat directly via the terminal prompt:
 ```bash
 python src/main.py --text
+# Override config.json therapy modality ('dbt' default, or 'cbt'):
+python src/main.py --text --therapy-mode cbt
 ```
 
 ```text
@@ -92,6 +94,22 @@ Therapy mode on (Text mode). Type 'exit', 'quit', or 'stop' to end.
 
 : Therapy: Oh joy, another entry in the cosmic tragedy log! But seriously, what specific minor disaster kicked off this tragic masterpiece today?
 ```
+
+### 3. Android App (Text-Only MVP · Gemini API)
+An Android text-chat MVP lives in [`android/`](./android), built with **Kotlin**, **Jetpack Compose (Material 3)**, and direct **Gemini REST SSE streaming** (`gemini-2.5-flash` by default).
+
+- **Features**:
+  - Real-time streaming sarcastic therapist responses with dynamic opening greeting and 6-turn sliding context window + anti-drift reminder.
+  - Config-backed **DBT / CBT** modality switch (`android/app/src/main/assets/config.json`, top-bar quick toggle, and Settings sheet).
+  - Local regex **Crisis Detection** (`988` & international helpline card with one-tap dial/link) before any API request is sent.
+  - On-device encrypted storage (`EncryptedSharedPreferences`) for your Google AI Studio Gemini API key.
+
+- **Build APK locally**:
+  ```bash
+  cd android
+  ./gradlew testDebugUnitTest assembleDebug
+  # Output APK: android/app/build/outputs/apk/debug/app-debug.apk
+  ```
 
 ---
 

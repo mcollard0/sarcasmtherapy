@@ -56,3 +56,10 @@ models/*
 .idea/
 *.swp
 *.swo
+
+# Android build artifacts and local config
+android/local.properties
+android/build/
+android/app/build/
+*.apk
+*.aab

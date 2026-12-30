@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Speech bubble -->
+    <path
+        android:fillColor="#F4A261"
+        android:pathData="M30,32h48c3.3,0 6,2.7 6,6v28c0,3.3 -2.7,6 -6,6H46l-12,10v-10h-4c-3.3,0 -6,-2.7 -6,-6V38c0,-3.3 2.7,-6 6,-6z" />
+    <!-- Deadpan eyes (one raised eyebrow / flat look) -->
+    <path
+        android:fillColor="#161821"
+        android:pathData="M38,47h10v3.5h-10zM60,45l10,-2v3.5l-10,2z" />
+    <!-- Wry smirk -->
+    <path
+        android:fillColor="#161821"
+        android:pathData="M41,59h20l5,-3v3.5l-5,3h-20z" />
+</vector>

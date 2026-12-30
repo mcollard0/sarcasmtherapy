@@ -1,0 +1,6 @@
+{
+    "therapy_mode": "dbt",
+    "model": "gemini-2.5-flash",
+    "temperature": 1.35,
+    "top_p": 0.95
+}

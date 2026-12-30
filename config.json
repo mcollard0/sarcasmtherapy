@@ -1,0 +1,6 @@
+{
+    "therapy_mode": "dbt",
+    "model": "qwen2.5:3b",
+    "temperature": 1.45,
+    "top_p": 0.95
+}

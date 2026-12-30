@@ -66,13 +66,29 @@ def main():
         help="Select Piper TTS voice name or alias (e.g. 'en_US-ryan-medium', 'ryan', 'lessac'). Default: en_US-ryan-medium."
     );
     parser.add_argument(
+        "--therapy-mode",
+        type=str,
+        choices=[ "dbt", "cbt" ],
+        default=None,
+        help="Override therapy modality from config.json ('dbt' or 'cbt')."
+    );
+    parser.add_argument(
+        "--config",
+        type=str,
+        default=None,
+        help="Path to config.json file."
+    );
+    parser.add_argument(
         "--debug",
         action="store_true",
         help="Enable debug logging (e.g. show underlying ALSA/audio driver diagnostics)."
     );
     args = parser.parse_args();
 
-    therapist = SarcasticTherapist();
+    therapist = SarcasticTherapist(
+        therapy_mode=args.therapy_mode,
+        config_path=args.config if args.config else os.path.join( os.path.dirname( __file__ ), "..", "config.json" )
+    );
 
     # Text-only mode: bypasses audio pipeline, STT, and TTS entirely
     if ( args.text ):
