@@ -3,6 +3,7 @@ package com.sarcasmtherapy.app.ui
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.sarcasmtherapy.app.audio.ActiveAudioRoute
 import com.sarcasmtherapy.app.audio.LiveAudioEngine
 import com.sarcasmtherapy.app.data.AppConfig
 import com.sarcasmtherapy.app.data.ConfigRepository
@@ -57,7 +58,8 @@ data class TherapyUiState(
     val showDisclaimerDialog: Boolean = false,
     val liveStatus: LiveVoiceStatus = LiveVoiceStatus.OFF,
     val activeLiveModel: String = AppConfig.DEFAULT_LIVE_MODEL,
-    val liveAudioLevel: Float = 0f
+    val liveAudioLevel: Float = 0f,
+    val activeAudioRoute: ActiveAudioRoute = ActiveAudioRoute()
 ) {
     val hasApiKey: Boolean get() = apiKey.isNotBlank()
     val isLiveActive: Boolean get() = liveStatus != LiveVoiceStatus.OFF
@@ -282,12 +284,6 @@ class TherapyViewModel(application: Application) : AndroidViewModel(application)
 
             when (event) {
                 is LiveServerEvent.SetupComplete -> {
-                    _uiState.update {
-                        it.copy(
-                            liveStatus = LiveVoiceStatus.LISTENING,
-                            errorBanner = null
-                        )
-                    }
                     liveAudioEngine.setMuted(false)
                     liveAudioEngine.start(
                         onMicChunkPcm16k = { pcm16k ->
@@ -311,13 +307,29 @@ class TherapyViewModel(application: Application) : AndroidViewModel(application)
                                 }
                             }
                         },
+                        onRouteChanged = { route ->
+                            _uiState.update { state ->
+                                state.copy(activeAudioRoute = route)
+                            }
+                        },
+                        onReady = {
+                            _uiState.update { state ->
+                                if (state.isLiveActive && state.liveStatus == LiveVoiceStatus.CONNECTING) {
+                                    state.copy(liveStatus = LiveVoiceStatus.LISTENING, errorBanner = null)
+                                } else {
+                                    state
+                                }
+                            }
+                            // Send greeting prompt once Bluetooth/audio link is active so opening words aren't clipped
+                            liveSession?.sendRealtimeText(TherapyPrompts.INITIAL_GREETING_PROMPT)
+                        },
                         onError = { audioErr ->
-                            stopLiveVoiceSession(addNotice = false)
-                            _uiState.update { it.copy(errorBanner = audioErr) }
+                            viewModelScope.launch {
+                                stopLiveVoiceSession(addNotice = false)
+                                _uiState.update { it.copy(errorBanner = audioErr) }
+                            }
                         }
                     )
-                    // Prompt immediate spoken sarcastic greeting (also prevents 120s initial idle timeout)
-                    liveSession?.sendRealtimeText(TherapyPrompts.INITIAL_GREETING_PROMPT)
                 }
 
                 is LiveServerEvent.AudioOutput -> {
@@ -504,6 +516,11 @@ class TherapyViewModel(application: Application) : AndroidViewModel(application)
             incoming.firstOrNull()?.let { it.isLetterOrDigit() } == true &&
             existing.lastOrNull()?.let { it.isLetterOrDigit() || it in listOf('.', ',', '!', '?', ';', ':') } == true
         return if (needsSpace) "$existing $incoming" else "$existing$incoming"
+    }
+
+    fun toggleAudioRouteSpeaker() {
+        if (!_uiState.value.isLiveActive) return
+        liveAudioEngine.toggleSpeakerOverride()
     }
 
     fun toggleLiveMute() {

@@ -26,8 +26,8 @@ android {
         applicationId = "com.sarcasmtherapy.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "0.2.0-live"
+        versionCode = 3
+        versionName = "0.2.1-bt"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {

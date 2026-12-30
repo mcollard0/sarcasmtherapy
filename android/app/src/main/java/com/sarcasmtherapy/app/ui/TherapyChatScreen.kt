@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -34,8 +35,11 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.BluetoothAudio
 import androidx.compose.material.icons.filled.CallEnd
 import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Headset
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Mic
@@ -71,6 +75,9 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -84,6 +91,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.sarcasmtherapy.app.audio.ActiveAudioRoute
+import com.sarcasmtherapy.app.audio.AudioRouteKind
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -94,11 +103,16 @@ fun TherapyChatScreen(
     val context = LocalContext.current
     val listState = rememberLazyListState()
     val lastMsg = uiState.messages.lastOrNull()
+    var promptedBtOnce by rememberSaveable { mutableStateOf(false) }
 
-    val micPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        if (granted) {
+    val livePermissionsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { grants ->
+        promptedBtOnce = true
+        val micGranted = grants[Manifest.permission.RECORD_AUDIO] == true ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+        if (micGranted) {
             viewModel.startLiveVoiceSession()
         } else {
             viewModel.showPermissionError()
@@ -108,13 +122,30 @@ fun TherapyChatScreen(
     val requestStartLiveVoice = {
         if (!uiState.hasApiKey) {
             viewModel.setShowSettings(true)
-        } else if (
-            ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
-            PackageManager.PERMISSION_GRANTED
-        ) {
-            viewModel.startLiveVoiceSession()
         } else {
-            micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            val hasMic = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.RECORD_AUDIO
+            ) == PackageManager.PERMISSION_GRANTED
+
+            val needsBtPrompt = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                !promptedBtOnce &&
+                ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.BLUETOOTH_CONNECT
+                ) != PackageManager.PERMISSION_GRANTED
+
+            if (hasMic && !needsBtPrompt) {
+                viewModel.startLiveVoiceSession()
+            } else {
+                val permsToRequest = buildList {
+                    if (!hasMic) add(Manifest.permission.RECORD_AUDIO)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        add(Manifest.permission.BLUETOOTH_CONNECT)
+                    }
+                }.toTypedArray()
+                livePermissionsLauncher.launch(permsToRequest)
+            }
         }
     }
 
@@ -241,6 +272,8 @@ fun TherapyChatScreen(
                     LiveVoiceStatusBanner(
                         liveStatus = uiState.liveStatus,
                         audioLevel = uiState.liveAudioLevel,
+                        audioRoute = uiState.activeAudioRoute,
+                        onToggleAudioRoute = { viewModel.toggleAudioRouteSpeaker() },
                         onToggleMute = { viewModel.toggleLiveMute() },
                         onEndLive = { viewModel.stopLiveVoiceSession() }
                     )
@@ -330,6 +363,8 @@ fun TherapyChatScreen(
 private fun LiveVoiceStatusBanner(
     liveStatus: LiveVoiceStatus,
     audioLevel: Float,
+    audioRoute: ActiveAudioRoute,
+    onToggleAudioRoute: () -> Unit,
     onToggleMute: () -> Unit,
     onEndLive: () -> Unit
 ) {
@@ -353,7 +388,7 @@ private fun LiveVoiceStatusBanner(
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 if (isConnecting) {
@@ -379,22 +414,42 @@ private fun LiveVoiceStatusBanner(
                         text = when (liveStatus) {
                             LiveVoiceStatus.CONNECTING -> "Connecting to Gemini Live..."
                             LiveVoiceStatus.LISTENING -> "Live Voice · Listening"
-                            LiveVoiceStatus.THERAPIST_SPEAKING -> "Therapist Speaking (speak to barge in)"
+                            LiveVoiceStatus.THERAPIST_SPEAKING -> "Therapist Speaking (barge in anytime)"
                             LiveVoiceStatus.MUTED -> "Live Voice · Mic Muted"
                             LiveVoiceStatus.OFF -> "Live Voice Off"
                         },
                         style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     Text(
                         text = if (isMuted) {
-                            "Tap mic to resume speaking"
+                            "Route: ${audioRoute.displayLabel} · Tap mic to unmute"
                         } else {
-                            "Native audio WebSocket · Headphones recommended if noisy"
+                            "Audio: ${audioRoute.displayLabel}"
                         },
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
+                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
+                }
+
+                if (audioRoute.externalPrivateDeviceAvailable) {
+                    FilledTonalIconButton(
+                        onClick = onToggleAudioRoute,
+                        enabled = !isConnecting
+                    ) {
+                        Icon(
+                            imageVector = when (audioRoute.kind) {
+                                AudioRouteKind.BLUETOOTH -> Icons.Default.BluetoothAudio
+                                AudioRouteKind.WIRED_HEADSET -> Icons.Default.Headset
+                                else -> Icons.AutoMirrored.Filled.VolumeUp
+                            },
+                            contentDescription = "Switch between Bluetooth/Headset and Speaker"
+                        )
+                    }
                 }
 
                 FilledTonalIconButton(

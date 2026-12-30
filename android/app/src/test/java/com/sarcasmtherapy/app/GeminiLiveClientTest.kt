@@ -1,5 +1,8 @@
 package com.sarcasmtherapy.app
 
+import android.media.AudioDeviceInfo
+import com.sarcasmtherapy.app.audio.AudioRouteKind
+import com.sarcasmtherapy.app.audio.CommDeviceCandidate
 import com.sarcasmtherapy.app.audio.LiveAudioEngine
 import com.sarcasmtherapy.app.data.AppConfig
 import com.sarcasmtherapy.app.data.GeminiLiveClient
@@ -86,6 +89,49 @@ class GeminiLiveClientTest {
             loud[i + 1] = 0x40 // 0x4000 = 16384
         }
         assertTrue(LiveAudioEngine.computeNormalizedRms(loud) > 0.8f)
+    }
+
+    @Test
+    fun `LiveAudioEngine prefers Bluetooth buds over wired headset, speakerphone, and earpiece`() {
+        val earpiece = CommDeviceCandidate(1, AudioDeviceInfo.TYPE_BUILTIN_EARPIECE, "Earpiece")
+        val speaker = CommDeviceCandidate(2, AudioDeviceInfo.TYPE_BUILTIN_SPEAKER, "Speaker")
+        val wired = CommDeviceCandidate(3, AudioDeviceInfo.TYPE_USB_HEADSET, "USB-C Headset")
+        val btWatch = CommDeviceCandidate(4, AudioDeviceInfo.TYPE_BLUETOOTH_SCO, "Watch", matchesActiveMediaDevice = false)
+        val btBuds = CommDeviceCandidate(5, AudioDeviceInfo.TYPE_BLUETOOTH_SCO, "Pixel Buds Pro", matchesActiveMediaDevice = true)
+        val bleBuds = CommDeviceCandidate(6, AudioDeviceInfo.TYPE_BLE_HEADSET, "LE Buds", matchesActiveMediaDevice = false)
+
+        // 1. Bluetooth buds preferred over everything (and active media buds beat idle BT device)
+        val pickedBt = LiveAudioEngine.selectPreferredCandidate(
+            listOf(earpiece, speaker, wired, btWatch, btBuds)
+        )
+        assertEquals(btBuds, pickedBt)
+        assertEquals(AudioRouteKind.BLUETOOTH, LiveAudioEngine.classifyRouteKind(pickedBt!!.type))
+
+        // 2. BLE Audio buds beat classic SCO when neither has active media tie-breaker
+        val pickedBle = LiveAudioEngine.selectPreferredCandidate(
+            listOf(speaker, btWatch, bleBuds)
+        )
+        assertEquals(bleBuds, pickedBle)
+
+        // 3. Wired headset preferred when Bluetooth is absent
+        val pickedWired = LiveAudioEngine.selectPreferredCandidate(
+            listOf(earpiece, speaker, wired)
+        )
+        assertEquals(wired, pickedWired)
+        assertEquals(AudioRouteKind.WIRED_HEADSET, LiveAudioEngine.classifyRouteKind(pickedWired!!.type))
+
+        // 4. Speakerphone preferred over earpiece when no private headset/buds are connected
+        val pickedSpeaker = LiveAudioEngine.selectPreferredCandidate(
+            listOf(earpiece, speaker)
+        )
+        assertEquals(speaker, pickedSpeaker)
+
+        // 5. Explicit user speaker override selects speaker even when Bluetooth buds are present
+        val forcedSpeaker = LiveAudioEngine.selectPreferredCandidate(
+            listOf(earpiece, speaker, btBuds),
+            forceSpeaker = true
+        )
+        assertEquals(speaker, forcedSpeaker)
     }
 
     @Test
