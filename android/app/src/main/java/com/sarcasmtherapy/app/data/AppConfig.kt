@@ -6,11 +6,16 @@ import org.json.JSONObject
 data class AppConfig(
     val therapyMode: TherapyMode = TherapyMode.DBT,
     val model: String = DEFAULT_MODEL,
+    val liveModel: String = DEFAULT_LIVE_MODEL,
+    val liveVoice: String = DEFAULT_LIVE_VOICE,
     val temperature: Float = DEFAULT_TEMPERATURE,
     val topP: Float = DEFAULT_TOP_P
 ) {
     companion object {
         const val DEFAULT_MODEL = "gemini-2.5-flash"
+        const val DEFAULT_LIVE_MODEL = "gemini-live-1"
+        const val FALLBACK_LIVE_MODEL = "gemini-4-live"
+        const val DEFAULT_LIVE_VOICE = "Default"
         const val DEFAULT_TEMPERATURE = 1.35f
         const val DEFAULT_TOP_P = 0.95f
 
@@ -18,6 +23,22 @@ data class AppConfig(
             "gemini-2.5-flash",
             "gemini-2.5-flash-lite",
             "gemini-2.5-pro"
+        )
+
+        val SUGGESTED_LIVE_MODELS = listOf(
+            "gemini-live-1",
+            "gemini-4-live",
+            "gemini-3.8-live",
+            "gemini-2.5-flash-native-audio-preview-12-2025"
+        )
+
+        val SUGGESTED_LIVE_VOICES = listOf(
+            "Default",
+            "Puck",
+            "Charon",
+            "Kore",
+            "Fenrir",
+            "Aoede"
         )
 
         fun fromJson(jsonString: String): AppConfig {
@@ -30,6 +51,10 @@ data class AppConfig(
                 } else {
                     rawModel
                 }
+                val liveModel = obj.optString("live_model", DEFAULT_LIVE_MODEL).trim()
+                    .ifEmpty { DEFAULT_LIVE_MODEL }
+                val liveVoice = obj.optString("live_voice", DEFAULT_LIVE_VOICE).trim()
+                    .ifEmpty { DEFAULT_LIVE_VOICE }
                 val temp = obj.optDouble("temperature", DEFAULT_TEMPERATURE.toDouble())
                     .toFloat()
                     .coerceIn(0.0f, 2.0f)
@@ -39,6 +64,8 @@ data class AppConfig(
                 AppConfig(
                     therapyMode = mode,
                     model = model,
+                    liveModel = liveModel,
+                    liveVoice = liveVoice,
                     temperature = temp,
                     topP = topP
                 )

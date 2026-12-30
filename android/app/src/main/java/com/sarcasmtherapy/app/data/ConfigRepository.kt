@@ -44,6 +44,10 @@ class ConfigRepository(private val context: Context) {
         val modeStr = configPrefs.getString(KEY_THERAPY_MODE, def.therapyMode.id)
         val model = configPrefs.getString(KEY_MODEL, def.model)?.trim().orEmpty()
             .ifEmpty { def.model }
+        val liveModel = configPrefs.getString(KEY_LIVE_MODEL, def.liveModel)?.trim().orEmpty()
+            .ifEmpty { def.liveModel }
+        val liveVoice = configPrefs.getString(KEY_LIVE_VOICE, def.liveVoice)?.trim().orEmpty()
+            .ifEmpty { def.liveVoice }
         val temperature = configPrefs.getFloat(KEY_TEMPERATURE, def.temperature)
             .coerceIn(0.0f, 2.0f)
         val topP = configPrefs.getFloat(KEY_TOP_P, def.topP)
@@ -52,6 +56,8 @@ class ConfigRepository(private val context: Context) {
         return AppConfig(
             therapyMode = TherapyMode.fromId(modeStr),
             model = model,
+            liveModel = liveModel,
+            liveVoice = liveVoice,
             temperature = temperature,
             topP = topP
         )
@@ -61,6 +67,8 @@ class ConfigRepository(private val context: Context) {
         configPrefs.edit()
             .putString(KEY_THERAPY_MODE, config.therapyMode.id)
             .putString(KEY_MODEL, config.model.trim().ifEmpty { AppConfig.DEFAULT_MODEL })
+            .putString(KEY_LIVE_MODEL, config.liveModel.trim().ifEmpty { AppConfig.DEFAULT_LIVE_MODEL })
+            .putString(KEY_LIVE_VOICE, config.liveVoice.trim().ifEmpty { AppConfig.DEFAULT_LIVE_VOICE })
             .putFloat(KEY_TEMPERATURE, config.temperature.coerceIn(0.0f, 2.0f))
             .putFloat(KEY_TOP_P, config.topP.coerceIn(0.0f, 1.0f))
             .apply()
@@ -90,6 +98,8 @@ class ConfigRepository(private val context: Context) {
 
         private const val KEY_THERAPY_MODE = "therapy_mode"
         private const val KEY_MODEL = "model"
+        private const val KEY_LIVE_MODEL = "live_model"
+        private const val KEY_LIVE_VOICE = "live_voice"
         private const val KEY_TEMPERATURE = "temperature"
         private const val KEY_TOP_P = "top_p"
         private const val KEY_GEMINI_API_KEY = "gemini_api_key"

@@ -71,6 +71,8 @@ fun SettingsBottomSheet(
     var showKey by remember { mutableStateOf(false) }
     var therapyMode by remember(currentConfig.therapyMode) { mutableStateOf(currentConfig.therapyMode) }
     var modelName by remember(currentConfig.model) { mutableStateOf(currentConfig.model) }
+    var liveModelName by remember(currentConfig.liveModel) { mutableStateOf(currentConfig.liveModel) }
+    var liveVoiceName by remember(currentConfig.liveVoice) { mutableStateOf(currentConfig.liveVoice) }
     var temperature by remember(currentConfig.temperature) { mutableFloatStateOf(currentConfig.temperature) }
     var topP by remember(currentConfig.topP) { mutableFloatStateOf(currentConfig.topP) }
 
@@ -187,9 +189,60 @@ fun SettingsBottomSheet(
 
             HorizontalDivider()
 
-            // 3. Gemini Model & Sampling
+            // 3. Gemini Live Voice (Native Bidirectional Audio)
             Text(
-                text = "Gemini Model & Sampling",
+                text = "Gemini Live Voice Mode (Native Audio WebSocket)",
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.primary
+            )
+            Text(
+                text = "Streams raw 16 kHz mic audio directly to Gemini Live and plays 24 kHz voice with native barge-in (no STT/TTS).",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                AppConfig.SUGGESTED_LIVE_MODELS.forEach { preset ->
+                    FilterChip(
+                        selected = liveModelName.trim() == preset,
+                        onClick = { liveModelName = preset },
+                        label = { Text(preset) }
+                    )
+                }
+            }
+            OutlinedTextField(
+                value = liveModelName,
+                onValueChange = { liveModelName = it },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("Live Voice Model ID") },
+                singleLine = true
+            )
+
+            Text(
+                text = "Live Voice Persona",
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                AppConfig.SUGGESTED_LIVE_VOICES.forEach { voice ->
+                    FilterChip(
+                        selected = liveVoiceName.equals(voice, ignoreCase = true),
+                        onClick = { liveVoiceName = voice },
+                        label = { Text(voice) }
+                    )
+                }
+            }
+
+            HorizontalDivider()
+
+            // 4. Text Chat Model & Sampling
+            Text(
+                text = "Text Chat Model & Sampling",
                 style = MaterialTheme.typography.titleSmall,
                 color = MaterialTheme.colorScheme.primary
             )
@@ -209,7 +262,7 @@ fun SettingsBottomSheet(
                 value = modelName,
                 onValueChange = { modelName = it },
                 modifier = Modifier.fillMaxWidth(),
-                label = { Text("Model ID") },
+                label = { Text("Text Model ID") },
                 singleLine = true
             )
 
@@ -262,6 +315,8 @@ fun SettingsBottomSheet(
                         val defaults = onResetDefaults()
                         therapyMode = defaults.therapyMode
                         modelName = defaults.model
+                        liveModelName = defaults.liveModel
+                        liveVoiceName = defaults.liveVoice
                         temperature = defaults.temperature
                         topP = defaults.topP
                     },
@@ -276,6 +331,8 @@ fun SettingsBottomSheet(
                             AppConfig(
                                 therapyMode = therapyMode,
                                 model = modelName.trim().ifEmpty { AppConfig.DEFAULT_MODEL },
+                                liveModel = liveModelName.trim().ifEmpty { AppConfig.DEFAULT_LIVE_MODEL },
+                                liveVoice = liveVoiceName.trim().ifEmpty { AppConfig.DEFAULT_LIVE_VOICE },
                                 temperature = temperature,
                                 topP = topP
                             )

@@ -1,8 +1,13 @@
 package com.sarcasmtherapy.app.ui
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -29,8 +34,12 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.CallEnd
+import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
@@ -45,8 +54,11 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -68,7 +80,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -77,8 +91,32 @@ fun TherapyChatScreen(
     viewModel: TherapyViewModel
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val context = LocalContext.current
     val listState = rememberLazyListState()
     val lastMsg = uiState.messages.lastOrNull()
+
+    val micPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            viewModel.startLiveVoiceSession()
+        } else {
+            viewModel.showPermissionError()
+        }
+    }
+
+    val requestStartLiveVoice = {
+        if (!uiState.hasApiKey) {
+            viewModel.setShowSettings(true)
+        } else if (
+            ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            viewModel.startLiveVoiceSession()
+        } else {
+            micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
 
     // Auto-scroll to bottom when messages arrive or stream grows
     LaunchedEffect(uiState.messages.size, lastMsg?.text?.length) {
@@ -101,12 +139,25 @@ fun TherapyChatScreen(
                         Text(
                             text = "SarcasmTherapy",
                             style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
+                        val subtitle = if (uiState.isLiveActive) {
+                            "LIVE · ${uiState.config.therapyMode.label} · ${uiState.activeLiveModel}"
+                        } else {
+                            "${uiState.config.therapyMode.label} Mode · ${uiState.config.model}"
+                        }
                         Text(
-                            text = "${uiState.config.therapyMode.label} Mode · ${uiState.config.model}",
+                            text = subtitle,
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = if (uiState.isLiveActive) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 },
@@ -123,6 +174,42 @@ fun TherapyChatScreen(
                             containerColor = MaterialTheme.colorScheme.primaryContainer,
                             labelColor = MaterialTheme.colorScheme.onPrimaryContainer
                         )
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    AssistChip(
+                        onClick = {
+                            if (uiState.isLiveActive) {
+                                viewModel.stopLiveVoiceSession()
+                            } else {
+                                requestStartLiveVoice()
+                            }
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = if (uiState.isLiveActive) Icons.Default.CallEnd else Icons.Default.GraphicEq,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        },
+                        label = {
+                            Text(
+                                text = if (uiState.isLiveActive) "End" else "Live",
+                                fontWeight = FontWeight.Bold
+                            )
+                        },
+                        colors = if (uiState.isLiveActive) {
+                            AssistChipDefaults.assistChipColors(
+                                containerColor = MaterialTheme.colorScheme.errorContainer,
+                                labelColor = MaterialTheme.colorScheme.onErrorContainer,
+                                leadingIconContentColor = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                        } else {
+                            AssistChipDefaults.assistChipColors(
+                                containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                labelColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                leadingIconContentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                            )
+                        }
                     )
                     IconButton(
                         onClick = { viewModel.startNewSession() },
@@ -149,15 +236,27 @@ fun TherapyChatScreen(
             )
         },
         bottomBar = {
-            ChatInputBar(
-                inputText = uiState.inputText,
-                enabled = uiState.hasApiKey && !uiState.isStreaming && !uiState.sessionEnded,
-                isStreaming = uiState.isStreaming,
-                sessionEnded = uiState.sessionEnded,
-                onInputChanged = viewModel::onInputChanged,
-                onSend = { viewModel.sendUserMessage() },
-                onStartNewSession = { viewModel.startNewSession() }
-            )
+            Column {
+                AnimatedVisibility(visible = uiState.isLiveActive) {
+                    LiveVoiceStatusBanner(
+                        liveStatus = uiState.liveStatus,
+                        audioLevel = uiState.liveAudioLevel,
+                        onToggleMute = { viewModel.toggleLiveMute() },
+                        onEndLive = { viewModel.stopLiveVoiceSession() }
+                    )
+                }
+                ChatInputBar(
+                    inputText = uiState.inputText,
+                    enabled = uiState.hasApiKey && !uiState.isStreaming && !uiState.sessionEnded,
+                    isStreaming = uiState.isStreaming,
+                    isLiveActive = uiState.isLiveActive,
+                    sessionEnded = uiState.sessionEnded,
+                    onInputChanged = viewModel::onInputChanged,
+                    onSend = { viewModel.sendUserMessage() },
+                    onStartLiveVoice = requestStartLiveVoice,
+                    onStartNewSession = { viewModel.startNewSession() }
+                )
+            }
         }
     ) { innerPadding ->
         Column(
@@ -165,7 +264,6 @@ fun TherapyChatScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            // Subtle non-clinical disclaimer strip
             Surface(
                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
                 modifier = Modifier.fillMaxWidth()
@@ -179,7 +277,6 @@ fun TherapyChatScreen(
                 )
             }
 
-            // Error banner if API call fails
             AnimatedVisibility(visible = uiState.errorBanner != null) {
                 ErrorBanner(
                     message = uiState.errorBanner.orEmpty(),
@@ -230,6 +327,114 @@ fun TherapyChatScreen(
 }
 
 @Composable
+private fun LiveVoiceStatusBanner(
+    liveStatus: LiveVoiceStatus,
+    audioLevel: Float,
+    onToggleMute: () -> Unit,
+    onEndLive: () -> Unit
+) {
+    val smoothedLevel by animateFloatAsState(
+        targetValue = audioLevel.coerceIn(0.04f, 1f),
+        label = "liveAudioLevel"
+    )
+    val isMuted = liveStatus == LiveVoiceStatus.MUTED
+    val isConnecting = liveStatus == LiveVoiceStatus.CONNECTING
+
+    Surface(
+        color = MaterialTheme.colorScheme.primaryContainer,
+        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                if (isConnecting) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(20.dp),
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                    )
+                } else {
+                    Icon(
+                        imageVector = when (liveStatus) {
+                            LiveVoiceStatus.MUTED -> Icons.Default.MicOff
+                            LiveVoiceStatus.THERAPIST_SPEAKING -> Icons.Default.GraphicEq
+                            else -> Icons.Default.Mic
+                        },
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                }
+
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = when (liveStatus) {
+                            LiveVoiceStatus.CONNECTING -> "Connecting to Gemini Live..."
+                            LiveVoiceStatus.LISTENING -> "Live Voice · Listening"
+                            LiveVoiceStatus.THERAPIST_SPEAKING -> "Therapist Speaking (speak to barge in)"
+                            LiveVoiceStatus.MUTED -> "Live Voice · Mic Muted"
+                            LiveVoiceStatus.OFF -> "Live Voice Off"
+                        },
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = if (isMuted) {
+                            "Tap mic to resume speaking"
+                        } else {
+                            "Native audio WebSocket · Headphones recommended if noisy"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
+                    )
+                }
+
+                FilledTonalIconButton(
+                    onClick = onToggleMute,
+                    enabled = !isConnecting
+                ) {
+                    Icon(
+                        imageVector = if (isMuted) Icons.Default.MicOff else Icons.Default.Mic,
+                        contentDescription = if (isMuted) "Unmute microphone" else "Mute microphone"
+                    )
+                }
+
+                FilledIconButton(
+                    onClick = onEndLive,
+                    colors = IconButtonDefaults.filledIconButtonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    )
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.CallEnd,
+                        contentDescription = "End Live Voice"
+                    )
+                }
+            }
+
+            LinearProgressIndicator(
+                progress = { if (isMuted || isConnecting) 0f else smoothedLevel },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(5.dp)
+                    .clip(RoundedCornerShape(3.dp)),
+                color = MaterialTheme.colorScheme.primary,
+                trackColor = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.16f)
+            )
+        }
+    }
+}
+
+@Composable
 private fun ApiKeyOnboardingCard(
     currentModeLabel: String,
     onOpenSettings: () -> Unit
@@ -273,7 +478,7 @@ private fun ApiKeyOnboardingCard(
                     textAlign = TextAlign.Center
                 )
                 Text(
-                    text = "Add your Gemini API key in Settings to begin your playfully sarcastic $currentModeLabel session.",
+                    text = "Add your Gemini API key in Settings to begin your playfully sarcastic $currentModeLabel session (Text or Gemini Live Voice).",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center
@@ -537,9 +742,11 @@ private fun ChatInputBar(
     inputText: String,
     enabled: Boolean,
     isStreaming: Boolean,
+    isLiveActive: Boolean,
     sessionEnded: Boolean,
     onInputChanged: (String) -> Unit,
     onSend: () -> Unit,
+    onStartLiveVoice: () -> Unit,
     onStartNewSession: () -> Unit
 ) {
     Surface(
@@ -572,6 +779,17 @@ private fun ChatInputBar(
                 verticalAlignment = Alignment.Bottom,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                if (!isLiveActive) {
+                    FilledTonalIconButton(
+                        onClick = onStartLiveVoice,
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Mic,
+                            contentDescription = "Start Gemini Live Voice"
+                        )
+                    }
+                }
                 OutlinedTextField(
                     value = inputText,
                     onValueChange = onInputChanged,
@@ -579,8 +797,11 @@ private fun ChatInputBar(
                     modifier = Modifier.weight(1f),
                     placeholder = {
                         Text(
-                            if (isStreaming) "Wait, I'm talking..."
-                            else "Tell me your latest minor tragedy..."
+                            when {
+                                isStreaming -> "Wait, I'm talking..."
+                                isLiveActive -> "Speak aloud, or type here..."
+                                else -> "Type or tap mic for Live Voice..."
+                            }
                         )
                     },
                     maxLines = 4,

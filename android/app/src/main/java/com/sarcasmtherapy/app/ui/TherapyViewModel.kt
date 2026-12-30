@@ -3,9 +3,15 @@ package com.sarcasmtherapy.app.ui
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.sarcasmtherapy.app.audio.LiveAudioEngine
 import com.sarcasmtherapy.app.data.AppConfig
 import com.sarcasmtherapy.app.data.ConfigRepository
+import com.sarcasmtherapy.app.data.GeminiLiveClient
+import com.sarcasmtherapy.app.data.GeminiLiveSession
+import com.sarcasmtherapy.app.data.LiveServerEvent
+import com.sarcasmtherapy.app.domain.CrisisDetector
 import com.sarcasmtherapy.app.domain.TherapyMode
+import com.sarcasmtherapy.app.domain.TherapyPrompts
 import com.sarcasmtherapy.app.domain.TherapySessionEngine
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -21,6 +27,14 @@ enum class MessageKind {
     THERAPIST,
     CRISIS,
     SYSTEM_NOTICE
+}
+
+enum class LiveVoiceStatus {
+    OFF,
+    CONNECTING,
+    LISTENING,
+    THERAPIST_SPEAKING,
+    MUTED
 }
 
 data class ChatMessage(
@@ -40,20 +54,39 @@ data class TherapyUiState(
     val errorBanner: String? = null,
     val lastFailedUserInput: String? = null,
     val showSettingsSheet: Boolean = false,
-    val showDisclaimerDialog: Boolean = false
+    val showDisclaimerDialog: Boolean = false,
+    val liveStatus: LiveVoiceStatus = LiveVoiceStatus.OFF,
+    val activeLiveModel: String = AppConfig.DEFAULT_LIVE_MODEL,
+    val liveAudioLevel: Float = 0f
 ) {
     val hasApiKey: Boolean get() = apiKey.isNotBlank()
+    val isLiveActive: Boolean get() = liveStatus != LiveVoiceStatus.OFF
 }
 
 class TherapyViewModel(application: Application) : AndroidViewModel(application) {
 
     private val configRepository = ConfigRepository(application.applicationContext)
     private val sessionEngine = TherapySessionEngine()
+    private val liveClient = GeminiLiveClient()
+    private val liveAudioEngine = LiveAudioEngine(application.applicationContext)
 
     private val _uiState = MutableStateFlow(TherapyUiState())
     val uiState: StateFlow<TherapyUiState> = _uiState.asStateFlow()
 
     private var streamJob: Job? = null
+    private var liveSession: GeminiLiveSession? = null
+
+    @Volatile
+    private var userInitiatedLiveStop: Boolean = false
+
+    @Volatile
+    private var triedFallbackLiveModel: Boolean = false
+
+    @Volatile
+    private var activeLiveUserMsgId: String? = null
+
+    @Volatile
+    private var activeLiveTherapistMsgId: String? = null
 
     init {
         val initialConfig = configRepository.loadConfig()
@@ -61,6 +94,7 @@ class TherapyViewModel(application: Application) : AndroidViewModel(application)
         _uiState.update {
             it.copy(
                 config = initialConfig,
+                activeLiveModel = initialConfig.liveModel,
                 apiKey = initialKey
             )
         }
@@ -85,6 +119,12 @@ class TherapyViewModel(application: Application) : AndroidViewModel(application)
         _uiState.update { it.copy(errorBanner = null) }
     }
 
+    fun showPermissionError() {
+        _uiState.update {
+            it.copy(errorBanner = "Microphone permission is required for Gemini Live Voice mode.")
+        }
+    }
+
     fun toggleTherapyModeQuick() {
         val current = _uiState.value.config
         val nextMode = if (current.therapyMode == TherapyMode.DBT) {
@@ -95,6 +135,7 @@ class TherapyViewModel(application: Application) : AndroidViewModel(application)
         val updatedConfig = current.copy(therapyMode = nextMode)
         configRepository.saveConfig(updatedConfig)
 
+        val wasLive = _uiState.value.isLiveActive
         val hasUserMessages = _uiState.value.messages.any { it.kind == MessageKind.USER }
         _uiState.update { state ->
             val notice = ChatMessage(
@@ -103,11 +144,15 @@ class TherapyViewModel(application: Application) : AndroidViewModel(application)
             )
             state.copy(
                 config = updatedConfig,
-                messages = if (hasUserMessages) state.messages + notice else state.messages
+                messages = if (hasUserMessages || wasLive) state.messages + notice else state.messages
             )
         }
 
-        if (!hasUserMessages && _uiState.value.hasApiKey) {
+        if (wasLive) {
+            // Gemini Live sets systemInstruction at WebSocket setup; reconnect cleanly with new modality
+            stopLiveVoiceSession(addNotice = false)
+            startLiveVoiceSession()
+        } else if (!hasUserMessages && _uiState.value.hasApiKey) {
             startNewSession()
         }
     }
@@ -119,6 +164,9 @@ class TherapyViewModel(application: Application) : AndroidViewModel(application)
         val trimmedKey = newApiKey.trim()
         val previousState = _uiState.value
         val modeChanged = previousState.config.therapyMode != newConfig.therapyMode
+        val liveSettingsChanged = previousState.config.liveModel != newConfig.liveModel ||
+            previousState.config.liveVoice != newConfig.liveVoice ||
+            modeChanged
         val keyJustAdded = !previousState.hasApiKey && trimmedKey.isNotEmpty()
         val keyChanged = previousState.apiKey != trimmedKey && trimmedKey.isNotEmpty()
 
@@ -137,24 +185,376 @@ class TherapyViewModel(application: Application) : AndroidViewModel(application)
             state.copy(
                 apiKey = trimmedKey,
                 config = newConfig,
+                activeLiveModel = newConfig.liveModel,
                 messages = updatedMessages,
                 showSettingsSheet = false,
                 errorBanner = null
             )
         }
 
-        if (keyJustAdded || (keyChanged && _uiState.value.messages.isEmpty())) {
+        if (previousState.isLiveActive && (liveSettingsChanged || keyChanged)) {
+            stopLiveVoiceSession(addNotice = false)
+            startLiveVoiceSession()
+        } else if (keyJustAdded || (keyChanged && _uiState.value.messages.isEmpty())) {
             startNewSession()
         }
     }
 
     fun resetConfigDefaults(): AppConfig {
         val defaults = configRepository.resetConfigToDefaults()
-        _uiState.update { it.copy(config = defaults) }
+        _uiState.update {
+            it.copy(
+                config = defaults,
+                activeLiveModel = defaults.liveModel
+            )
+        }
         return defaults
     }
 
+    fun startLiveVoiceSession(overrideLiveModel: String? = null) {
+        val state = _uiState.value
+        if (!state.hasApiKey) {
+            _uiState.update {
+                it.copy(
+                    showSettingsSheet = true,
+                    errorBanner = "Enter your Gemini API key in Settings first."
+                )
+            }
+            return
+        }
+
+        // Cancel any in-flight text stream and reset prior live resources
+        streamJob?.cancel()
+        if (overrideLiveModel == null) {
+            triedFallbackLiveModel = false
+        }
+        teardownLiveResources()
+
+        val targetLiveModel = overrideLiveModel ?: state.config.liveModel
+        userInitiatedLiveStop = false
+        activeLiveUserMsgId = null
+        activeLiveTherapistMsgId = null
+
+        _uiState.update {
+            it.copy(
+                isStreaming = false,
+                sessionEnded = false,
+                errorBanner = null,
+                liveStatus = LiveVoiceStatus.CONNECTING,
+                activeLiveModel = targetLiveModel,
+                liveAudioLevel = 0f,
+                messages = if (overrideLiveModel == null) {
+                    it.messages + ChatMessage(
+                        kind = MessageKind.SYSTEM_NOTICE,
+                        text = "Connecting Gemini Live Voice (${state.config.therapyMode.label} · $targetLiveModel)..."
+                    )
+                } else {
+                    it.messages
+                }
+            )
+        }
+
+        try {
+            val session = liveClient.connect(
+                apiKey = state.apiKey,
+                liveModel = targetLiveModel,
+                liveVoice = state.config.liveVoice,
+                temperature = state.config.temperature,
+                systemInstruction = TherapyPrompts.systemInstructionWithAntiDrift(state.config.therapyMode),
+                onEvent = { event -> handleLiveServerEvent(event, targetLiveModel) }
+            )
+            liveSession = session
+        } catch (e: Exception) {
+            teardownLiveResources()
+            _uiState.update {
+                it.copy(
+                    liveStatus = LiveVoiceStatus.OFF,
+                    liveAudioLevel = 0f,
+                    errorBanner = e.message ?: "Failed to start Gemini Live Voice."
+                )
+            }
+        }
+    }
+
+    private fun handleLiveServerEvent(event: LiveServerEvent, connectedModel: String) {
+        viewModelScope.launch {
+            if (userInitiatedLiveStop && event !is LiveServerEvent.Disconnected) return@launch
+
+            when (event) {
+                is LiveServerEvent.SetupComplete -> {
+                    _uiState.update {
+                        it.copy(
+                            liveStatus = LiveVoiceStatus.LISTENING,
+                            errorBanner = null
+                        )
+                    }
+                    liveAudioEngine.setMuted(false)
+                    liveAudioEngine.start(
+                        onMicChunkPcm16k = { pcm16k ->
+                            liveSession?.sendRealtimeAudioPcm16k(pcm16k)
+                        },
+                        onAudioLevel = { level ->
+                            _uiState.update { state ->
+                                if (state.isLiveActive) state.copy(liveAudioLevel = level) else state
+                            }
+                        },
+                        onPlaybackActiveChanged = { playing ->
+                            _uiState.update { state ->
+                                if (!state.isLiveActive) {
+                                    state
+                                } else if (playing) {
+                                    state.copy(liveStatus = LiveVoiceStatus.THERAPIST_SPEAKING)
+                                } else if (state.liveStatus == LiveVoiceStatus.THERAPIST_SPEAKING) {
+                                    state.copy(liveStatus = LiveVoiceStatus.LISTENING)
+                                } else {
+                                    state
+                                }
+                            }
+                        },
+                        onError = { audioErr ->
+                            stopLiveVoiceSession(addNotice = false)
+                            _uiState.update { it.copy(errorBanner = audioErr) }
+                        }
+                    )
+                    // Prompt immediate spoken sarcastic greeting (also prevents 120s initial idle timeout)
+                    liveSession?.sendRealtimeText(TherapyPrompts.INITIAL_GREETING_PROMPT)
+                }
+
+                is LiveServerEvent.AudioOutput -> {
+                    liveAudioEngine.enqueueOutputPcm24k(event.pcm24kBytes)
+                }
+
+                is LiveServerEvent.Interrupted -> {
+                    liveAudioEngine.flushPlayback()
+                    finalizeActiveLiveTherapistBubble(interrupted = true)
+                    _uiState.update { state ->
+                        if (state.isLiveActive && state.liveStatus != LiveVoiceStatus.MUTED) {
+                            state.copy(liveStatus = LiveVoiceStatus.LISTENING, liveAudioLevel = 0f)
+                        } else {
+                            state
+                        }
+                    }
+                }
+
+                is LiveServerEvent.InputTranscript -> {
+                    appendOrUpdateLiveUserTranscript(event.text, event.isInterim)
+                }
+
+                is LiveServerEvent.OutputTranscript -> {
+                    // Once model starts answering, lock the previous user speech bubble
+                    activeLiveUserMsgId?.let { uid ->
+                        markMessageStreamingDone(uid)
+                        activeLiveUserMsgId = null
+                    }
+                    appendLiveTherapistTranscript(event.text)
+                }
+
+                is LiveServerEvent.TurnComplete -> {
+                    activeLiveUserMsgId?.let { uid ->
+                        markMessageStreamingDone(uid)
+                        activeLiveUserMsgId = null
+                    }
+                    finalizeActiveLiveTherapistBubble(interrupted = false)
+                }
+
+                is LiveServerEvent.GoAway -> {
+                    _uiState.update { state ->
+                        state.copy(
+                            messages = state.messages + ChatMessage(
+                                kind = MessageKind.SYSTEM_NOTICE,
+                                text = "Live session time limit approaching; reconnect anytime to continue."
+                            )
+                        )
+                    }
+                }
+
+                is LiveServerEvent.Disconnected -> {
+                    if (userInitiatedLiveStop) return@launch
+
+                    // Automatic fallback from gemini-live-1 to gemini-4-live if setup failed (e.g. Free-tier AI Studio key)
+                    if (!event.wasSetupComplete &&
+                        !triedFallbackLiveModel &&
+                        connectedModel == AppConfig.DEFAULT_LIVE_MODEL &&
+                        _uiState.value.config.liveModel == AppConfig.DEFAULT_LIVE_MODEL
+                    ) {
+                        triedFallbackLiveModel = true
+                        _uiState.update { state ->
+                            state.copy(
+                                messages = state.messages + ChatMessage(
+                                    kind = MessageKind.SYSTEM_NOTICE,
+                                    text = "'${AppConfig.DEFAULT_LIVE_MODEL}' unavailable for this key; switching to '${AppConfig.FALLBACK_LIVE_MODEL}'..."
+                                )
+                            )
+                        }
+                        startLiveVoiceSession(overrideLiveModel = AppConfig.FALLBACK_LIVE_MODEL)
+                        return@launch
+                    }
+
+                    teardownLiveResources()
+                    finalizeActiveLiveTherapistBubble(interrupted = false)
+                    activeLiveUserMsgId = null
+
+                    _uiState.update { state ->
+                        state.copy(
+                            liveStatus = LiveVoiceStatus.OFF,
+                            liveAudioLevel = 0f,
+                            errorBanner = event.errorMessage
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private fun appendOrUpdateLiveUserTranscript(chunk: String, isInterim: Boolean) {
+        val cleanChunk = chunk.trim('\r', '\n')
+        if (cleanChunk.isBlank()) return
+
+        val existingId = activeLiveUserMsgId
+        val updatedFullText: String
+
+        if (existingId == null) {
+            val newId = UUID.randomUUID().toString()
+            activeLiveUserMsgId = newId
+            updatedFullText = cleanChunk.trim()
+            _uiState.update { state ->
+                state.copy(
+                    messages = state.messages + ChatMessage(
+                        id = newId,
+                        kind = MessageKind.USER,
+                        text = updatedFullText,
+                        isStreaming = true
+                    )
+                )
+            }
+        } else {
+            val currentMsg = _uiState.value.messages.firstOrNull { it.id == existingId }
+            updatedFullText = if (isInterim) {
+                cleanChunk.trim()
+            } else {
+                joinTranscriptPieces(currentMsg?.text.orEmpty(), cleanChunk)
+            }
+            updateMessageText(existingId, updatedFullText, isStreaming = true)
+        }
+
+        // Enforce local Crisis Detection on spoken user input immediately
+        val crisis = CrisisDetector.checkCrisis(updatedFullText)
+        if (crisis != null) {
+            activeLiveUserMsgId?.let { markMessageStreamingDone(it) }
+            activeLiveUserMsgId = null
+            stopLiveVoiceSession(addNotice = false)
+            _uiState.update { state ->
+                state.copy(
+                    messages = state.messages + ChatMessage(
+                        kind = MessageKind.CRISIS,
+                        text = crisis
+                    )
+                )
+            }
+            return
+        }
+
+        if (!isInterim && TherapyPrompts.isExitCommand(updatedFullText)) {
+            activeLiveUserMsgId?.let { markMessageStreamingDone(it) }
+            activeLiveUserMsgId = null
+            stopLiveVoiceSession(addNotice = true)
+        }
+    }
+
+    private fun appendLiveTherapistTranscript(chunk: String) {
+        if (chunk.isEmpty()) return
+        val existingId = activeLiveTherapistMsgId
+        if (existingId == null) {
+            val newId = UUID.randomUUID().toString()
+            activeLiveTherapistMsgId = newId
+            _uiState.update { state ->
+                state.copy(
+                    messages = state.messages + ChatMessage(
+                        id = newId,
+                        kind = MessageKind.THERAPIST,
+                        text = chunk.trimStart(),
+                        isStreaming = true
+                    )
+                )
+            }
+        } else {
+            val currentMsg = _uiState.value.messages.firstOrNull { it.id == existingId }
+            val merged = joinTranscriptPieces(currentMsg?.text.orEmpty(), chunk)
+            updateMessageText(existingId, merged, isStreaming = true)
+        }
+    }
+
+    private fun finalizeActiveLiveTherapistBubble(interrupted: Boolean) {
+        val id = activeLiveTherapistMsgId ?: return
+        activeLiveTherapistMsgId = null
+        val current = _uiState.value.messages.firstOrNull { it.id == id } ?: return
+        val trimmed = current.text.trim()
+        if (trimmed.isEmpty()) {
+            removeMessage(id)
+        } else {
+            val finalTxt = if (interrupted && !trimmed.endsWith("—")) "$trimmed —" else trimmed
+            updateMessageText(id, finalTxt, isStreaming = false)
+        }
+    }
+
+    private fun joinTranscriptPieces(existing: String, incoming: String): String {
+        if (existing.isEmpty()) return incoming.trimStart()
+        val needsSpace = !existing.endsWith(" ") &&
+            !incoming.startsWith(" ") &&
+            incoming.firstOrNull()?.let { it.isLetterOrDigit() } == true &&
+            existing.lastOrNull()?.let { it.isLetterOrDigit() || it in listOf('.', ',', '!', '?', ';', ':') } == true
+        return if (needsSpace) "$existing $incoming" else "$existing$incoming"
+    }
+
+    fun toggleLiveMute() {
+        val state = _uiState.value
+        if (!state.isLiveActive || state.liveStatus == LiveVoiceStatus.CONNECTING) return
+        val willMute = state.liveStatus != LiveVoiceStatus.MUTED
+        liveAudioEngine.setMuted(willMute)
+        if (willMute) {
+            // Hybrid VAD: notify server immediately that mic stream paused
+            liveSession?.sendAudioStreamEnd()
+            _uiState.update { it.copy(liveStatus = LiveVoiceStatus.MUTED, liveAudioLevel = 0f) }
+        } else {
+            _uiState.update { it.copy(liveStatus = LiveVoiceStatus.LISTENING) }
+        }
+    }
+
+    fun stopLiveVoiceSession(addNotice: Boolean = true) {
+        userInitiatedLiveStop = true
+        teardownLiveResources()
+        finalizeActiveLiveTherapistBubble(interrupted = false)
+        activeLiveUserMsgId?.let { markMessageStreamingDone(it) }
+        activeLiveUserMsgId = null
+
+        _uiState.update { state ->
+            val updatedMessages = if (addNotice && state.isLiveActive) {
+                state.messages + ChatMessage(
+                    kind = MessageKind.SYSTEM_NOTICE,
+                    text = "Live Voice ended. Switched back to Text Mode."
+                )
+            } else {
+                state.messages
+            }
+            state.copy(
+                liveStatus = LiveVoiceStatus.OFF,
+                liveAudioLevel = 0f,
+                messages = updatedMessages
+            )
+        }
+    }
+
+    private fun teardownLiveResources() {
+        liveAudioEngine.stop()
+        liveSession?.close()
+        liveSession = null
+    }
+
     fun startNewSession() {
+        val wasLive = _uiState.value.isLiveActive
+        if (wasLive) {
+            stopLiveVoiceSession(addNotice = false)
+        }
         streamJob?.cancel()
         sessionEngine.clearSession()
 
@@ -169,6 +569,12 @@ class TherapyViewModel(application: Application) : AndroidViewModel(application)
                     lastFailedUserInput = null
                 )
             }
+            return
+        }
+
+        if (wasLive) {
+            _uiState.update { it.copy(messages = emptyList()) }
+            startLiveVoiceSession()
             return
         }
 
@@ -235,6 +641,31 @@ class TherapyViewModel(application: Application) : AndroidViewModel(application)
                     errorBanner = "Enter your Gemini API key in Settings first."
                 )
             }
+            return
+        }
+
+        // If Live Voice is active, allow sending text directly into the live audio session too
+        if (state.isLiveActive) {
+            val crisis = CrisisDetector.checkCrisis(textToSend)
+            _uiState.update {
+                it.copy(
+                    messages = it.messages + ChatMessage(kind = MessageKind.USER, text = textToSend),
+                    inputText = ""
+                )
+            }
+            if (crisis != null) {
+                stopLiveVoiceSession(addNotice = false)
+                _uiState.update {
+                    it.copy(messages = it.messages + ChatMessage(kind = MessageKind.CRISIS, text = crisis))
+                }
+                return
+            }
+            if (TherapyPrompts.isExitCommand(textToSend)) {
+                stopLiveVoiceSession(addNotice = true)
+                return
+            }
+            liveAudioEngine.flushPlayback()
+            liveSession?.sendRealtimeText(textToSend)
             return
         }
 
@@ -336,6 +767,16 @@ class TherapyViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    private fun markMessageStreamingDone(id: String) {
+        _uiState.update { state ->
+            state.copy(
+                messages = state.messages.map { msg ->
+                    if (msg.id == id) msg.copy(isStreaming = false) else msg
+                }
+            )
+        }
+    }
+
     private fun updateMessageText(id: String, newText: String, isStreaming: Boolean) {
         _uiState.update { state ->
             state.copy(
@@ -350,5 +791,10 @@ class TherapyViewModel(application: Application) : AndroidViewModel(application)
         _uiState.update { state ->
             state.copy(messages = state.messages.filterNot { it.id == id })
         }
+    }
+
+    override fun onCleared() {
+        teardownLiveResources()
+        super.onCleared()
     }
 }

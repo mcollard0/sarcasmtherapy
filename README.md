@@ -95,20 +95,21 @@ Therapy mode on (Text mode). Type 'exit', 'quit', or 'stop' to end.
 : Therapy: Oh joy, another entry in the cosmic tragedy log! But seriously, what specific minor disaster kicked off this tragic masterpiece today?
 ```
 
-### 3. Android App (Text-Only MVP · Gemini API)
-An Android text-chat MVP lives in [`android/`](./android), built with **Kotlin**, **Jetpack Compose (Material 3)**, and direct **Gemini REST SSE streaming** (`gemini-2.5-flash` by default).
+### 3. Android App (Text + Gemini Live Voice · No STT/TTS)
+An Android app lives in [`android/`](./android), built with **Kotlin**, **Jetpack Compose (Material 3)**, **Gemini REST SSE streaming** (Text mode, `gemini-2.5-flash`), and **Gemini Live API `BidiGenerateContent` WebSockets** (Live Voice mode, `gemini-live-1` / `gemini-4-live`).
 
 - **Features**:
-  - Real-time streaming sarcastic therapist responses with dynamic opening greeting and 6-turn sliding context window + anti-drift reminder.
-  - Config-backed **DBT / CBT** modality switch (`android/app/src/main/assets/config.json`, top-bar quick toggle, and Settings sheet).
-  - Local regex **Crisis Detection** (`988` & international helpline card with one-tap dial/link) before any API request is sent.
-  - On-device encrypted storage (`EncryptedSharedPreferences`) for your Google AI Studio Gemini API key.
+  - **Gemini Live Voice Mode (Native Audio WebSocket)**: Streams 16 kHz microphone PCM directly to Gemini Live (with hardware `AcousticEchoCanceler` / `NoiseSuppressor`) and plays 24 kHz native spoken audio with instant barge-in interruption and synchronized live chat transcripts—skipping local STT/TTS engines entirely.
+  - **Text Chat Mode**: Real-time SSE token streaming with dynamic opening greeting and 6-turn sliding context window + anti-drift reminder.
+  - **Config-Backed DBT / CBT Switch**: Bundled `android/app/src/main/assets/config.json`, top-bar quick toggle, and Settings sheet (automatically reconnects Live Voice with the updated system prompt when toggled).
+  - **Crisis Detection**: Local regex intercepts crisis phrases across both typed text and spoken Live Voice transcripts, halting the session and displaying one-tap `988` / helpline actions.
+  - **Encrypted API Key Storage**: On-device `EncryptedSharedPreferences` for your Google AI Studio Gemini API key.
 
 - **Build APK locally**:
   ```bash
   cd android
-  ./gradlew testDebugUnitTest assembleDebug
-  # Output APK: android/app/build/outputs/apk/debug/app-debug.apk
+  ./gradlew testDebugUnitTest assembleRelease
+  # Output APK: android/app/build/outputs/apk/release/app-release.apk
   ```
 
 ---
