@@ -20,8 +20,10 @@ data class AppConfig(
         const val DEFAULT_TOP_P = 0.95f
 
         val SUGGESTED_MODELS = listOf(
+            "gemini-helium",
+            "gemini-4-hydrogen",
             "gemini-2.5-flash",
-            "gemini-2.5-flash-lite",
+            "gemini-3.5-flash-lite",
             "gemini-2.5-pro"
         )
 

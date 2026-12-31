@@ -75,8 +75,26 @@ class ConfigRepository(private val context: Context) {
     }
 
     fun resetConfigToDefaults(): AppConfig {
-        configPrefs.edit().clear().apply()
+        configPrefs.edit()
+            .remove(KEY_THERAPY_MODE)
+            .remove(KEY_MODEL)
+            .remove(KEY_LIVE_MODEL)
+            .remove(KEY_LIVE_VOICE)
+            .remove(KEY_TEMPERATURE)
+            .remove(KEY_TOP_P)
+            .apply()
         return assetDefaultConfig
+    }
+
+    fun loadDiscoveredCatalog(): DiscoveredModelCatalog? {
+        val raw = configPrefs.getString(KEY_DISCOVERED_CATALOG, null)
+        return DiscoveredModelCatalog.fromJsonString(raw)
+    }
+
+    fun saveDiscoveredCatalog(catalog: DiscoveredModelCatalog) {
+        configPrefs.edit()
+            .putString(KEY_DISCOVERED_CATALOG, catalog.toJsonString())
+            .apply()
     }
 
     fun loadApiKey(): String {
@@ -102,6 +120,7 @@ class ConfigRepository(private val context: Context) {
         private const val KEY_LIVE_VOICE = "live_voice"
         private const val KEY_TEMPERATURE = "temperature"
         private const val KEY_TOP_P = "top_p"
+        private const val KEY_DISCOVERED_CATALOG = "discovered_model_catalog_v1"
         private const val KEY_GEMINI_API_KEY = "gemini_api_key"
     }
 }

@@ -12,14 +12,20 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -33,10 +39,12 @@ import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -52,14 +60,21 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.sarcasmtherapy.app.data.AppConfig
+import com.sarcasmtherapy.app.data.DiscoveredModelCatalog
 import com.sarcasmtherapy.app.domain.TherapyMode
 import java.util.Locale
+
+private const val INITIAL_VISIBLE_CHIPS = 6
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun SettingsBottomSheet(
     currentApiKey: String,
     currentConfig: AppConfig,
+    discoveredCatalog: DiscoveredModelCatalog?,
+    isLoadingModels: Boolean,
+    modelCatalogMessage: String?,
+    onRefreshModels: (apiKeyDraft: String) -> Unit,
     onDismiss: () -> Unit,
     onResetDefaults: () -> AppConfig,
     onSave: (apiKey: String, config: AppConfig) -> Unit
@@ -75,6 +90,31 @@ fun SettingsBottomSheet(
     var liveVoiceName by remember(currentConfig.liveVoice) { mutableStateOf(currentConfig.liveVoice) }
     var temperature by remember(currentConfig.temperature) { mutableFloatStateOf(currentConfig.temperature) }
     var topP by remember(currentConfig.topP) { mutableFloatStateOf(currentConfig.topP) }
+
+    var expandAllTextModels by remember { mutableStateOf(false) }
+    var expandAllLiveModels by remember { mutableStateOf(false) }
+
+    // Auto-fetch when Settings opens if API key is present and catalog hasn't been fetched yet
+    LaunchedEffect(Unit) {
+        if (apiKey.isNotBlank() && discoveredCatalog == null && !isLoadingModels) {
+            onRefreshModels(apiKey)
+        }
+    }
+
+    // Keep draft model IDs synced if auto-detect updated the active config from an unsupported ID
+    LaunchedEffect(currentConfig.model, currentConfig.liveModel) {
+        modelName = currentConfig.model
+        liveModelName = currentConfig.liveModel
+    }
+
+    val allTextModelIds = remember(discoveredCatalog) {
+        discoveredCatalog?.textModels?.map { it.id }?.takeIf { it.isNotEmpty() }
+            ?: AppConfig.SUGGESTED_MODELS
+    }
+    val allLiveModelIds = remember(discoveredCatalog) {
+        discoveredCatalog?.liveModels?.map { it.id }?.takeIf { it.isNotEmpty() }
+            ?: AppConfig.SUGGESTED_LIVE_MODELS
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -95,7 +135,7 @@ fun SettingsBottomSheet(
                 fontWeight = FontWeight.Bold
             )
 
-            // 1. Gemini API Key
+            // 1. Gemini API Key + Provider Model Auto-Detect Bar
             Text(
                 text = "Gemini API Key",
                 style = MaterialTheme.typography.titleSmall,
@@ -155,6 +195,60 @@ fun SettingsBottomSheet(
                 }
             }
 
+            // Provider Model Auto-Discovery Status & Refresh Action
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                shape = MaterialTheme.shapes.medium,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        if (isLoadingModels) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Default.AutoAwesome,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        Text(
+                            text = modelCatalogMessage
+                                ?: if (apiKey.isBlank()) "Enter API key to auto-detect provider models"
+                                else "Tap Detect to query available models from Gemini API",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    TextButton(
+                        onClick = { onRefreshModels(apiKey) },
+                        enabled = apiKey.isNotBlank() && !isLoadingModels
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Refresh,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(if (discoveredCatalog == null) "Detect" else "Refresh")
+                    }
+                }
+            }
+
             HorizontalDivider()
 
             // 2. Config-backed DBT / CBT Switch
@@ -189,9 +283,13 @@ fun SettingsBottomSheet(
 
             HorizontalDivider()
 
-            // 3. Gemini Live Voice (Native Bidirectional Audio)
+            // 3. Gemini Live Voice (Auto-Detected Live Audio Models)
             Text(
-                text = "Gemini Live Voice Mode (Native Audio WebSocket)",
+                text = if (discoveredCatalog?.liveModels?.isNotEmpty() == true) {
+                    "Gemini Live Voice Model (Auto-Detected)"
+                } else {
+                    "Gemini Live Voice Model (Native Audio WebSocket)"
+                },
                 style = MaterialTheme.typography.titleSmall,
                 color = MaterialTheme.colorScheme.primary
             )
@@ -200,18 +298,13 @@ fun SettingsBottomSheet(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                AppConfig.SUGGESTED_LIVE_MODELS.forEach { preset ->
-                    FilterChip(
-                        selected = liveModelName.trim() == preset,
-                        onClick = { liveModelName = preset },
-                        label = { Text(preset) }
-                    )
-                }
-            }
+            ModelChipPicker(
+                allModelIds = allLiveModelIds,
+                selectedModelId = liveModelName.trim(),
+                expanded = expandAllLiveModels,
+                onToggleExpanded = { expandAllLiveModels = !expandAllLiveModels },
+                onSelectModel = { liveModelName = it }
+            )
             OutlinedTextField(
                 value = liveModelName,
                 onValueChange = { liveModelName = it },
@@ -240,24 +333,23 @@ fun SettingsBottomSheet(
 
             HorizontalDivider()
 
-            // 4. Text Chat Model & Sampling
+            // 4. Text Chat Model (Auto-Detected Text Models) & Sampling
             Text(
-                text = "Text Chat Model & Sampling",
+                text = if (discoveredCatalog?.textModels?.isNotEmpty() == true) {
+                    "Text Chat Model (Auto-Detected)"
+                } else {
+                    "Text Chat Model & Sampling"
+                },
                 style = MaterialTheme.typography.titleSmall,
                 color = MaterialTheme.colorScheme.primary
             )
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                AppConfig.SUGGESTED_MODELS.forEach { preset ->
-                    FilterChip(
-                        selected = modelName.trim() == preset,
-                        onClick = { modelName = preset },
-                        label = { Text(preset) }
-                    )
-                }
-            }
+            ModelChipPicker(
+                allModelIds = allTextModelIds,
+                selectedModelId = modelName.trim(),
+                expanded = expandAllTextModels,
+                onToggleExpanded = { expandAllTextModels = !expandAllTextModels },
+                onSelectModel = { modelName = it }
+            )
             OutlinedTextField(
                 value = modelName,
                 onValueChange = { modelName = it },
@@ -343,6 +435,53 @@ fun SettingsBottomSheet(
                     Text("Save & Apply")
                 }
             }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ModelChipPicker(
+    allModelIds: List<String>,
+    selectedModelId: String,
+    expanded: Boolean,
+    onToggleExpanded: () -> Unit,
+    onSelectModel: (String) -> Unit
+) {
+    val visibleIds = remember(allModelIds, selectedModelId, expanded) {
+        if (expanded || allModelIds.size <= INITIAL_VISIBLE_CHIPS) {
+            allModelIds
+        } else {
+            val top = allModelIds.take(INITIAL_VISIBLE_CHIPS).toMutableList()
+            if (selectedModelId.isNotEmpty() && selectedModelId in allModelIds && selectedModelId !in top) {
+                top.add(selectedModelId)
+            }
+            top
+        }
+    }
+    val hiddenCount = (allModelIds.size - visibleIds.size).coerceAtLeast(0)
+
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        visibleIds.forEach { preset ->
+            FilterChip(
+                selected = selectedModelId == preset,
+                onClick = { onSelectModel(preset) },
+                label = { Text(preset) }
+            )
+        }
+        if (allModelIds.size > INITIAL_VISIBLE_CHIPS) {
+            AssistChip(
+                onClick = onToggleExpanded,
+                label = {
+                    Text(
+                        if (expanded) "Show top $INITIAL_VISIBLE_CHIPS"
+                        else "+$hiddenCount more"
+                    )
+                }
+            )
         }
     }
 }

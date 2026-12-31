@@ -7,8 +7,10 @@ import com.sarcasmtherapy.app.audio.ActiveAudioRoute
 import com.sarcasmtherapy.app.audio.LiveAudioEngine
 import com.sarcasmtherapy.app.data.AppConfig
 import com.sarcasmtherapy.app.data.ConfigRepository
+import com.sarcasmtherapy.app.data.DiscoveredModelCatalog
 import com.sarcasmtherapy.app.data.GeminiLiveClient
 import com.sarcasmtherapy.app.data.GeminiLiveSession
+import com.sarcasmtherapy.app.data.GeminiModelCatalog
 import com.sarcasmtherapy.app.data.LiveServerEvent
 import com.sarcasmtherapy.app.domain.CrisisDetector
 import com.sarcasmtherapy.app.domain.TherapyMode
@@ -59,7 +61,10 @@ data class TherapyUiState(
     val liveStatus: LiveVoiceStatus = LiveVoiceStatus.OFF,
     val activeLiveModel: String = AppConfig.DEFAULT_LIVE_MODEL,
     val liveAudioLevel: Float = 0f,
-    val activeAudioRoute: ActiveAudioRoute = ActiveAudioRoute()
+    val activeAudioRoute: ActiveAudioRoute = ActiveAudioRoute(),
+    val discoveredCatalog: DiscoveredModelCatalog? = null,
+    val isLoadingModels: Boolean = false,
+    val modelCatalogMessage: String? = null
 ) {
     val hasApiKey: Boolean get() = apiKey.isNotBlank()
     val isLiveActive: Boolean get() = liveStatus != LiveVoiceStatus.OFF
@@ -70,12 +75,14 @@ class TherapyViewModel(application: Application) : AndroidViewModel(application)
     private val configRepository = ConfigRepository(application.applicationContext)
     private val sessionEngine = TherapySessionEngine()
     private val liveClient = GeminiLiveClient()
+    private val modelCatalog = GeminiModelCatalog()
     private val liveAudioEngine = LiveAudioEngine(application.applicationContext)
 
     private val _uiState = MutableStateFlow(TherapyUiState())
     val uiState: StateFlow<TherapyUiState> = _uiState.asStateFlow()
 
     private var streamJob: Job? = null
+    private var catalogJob: Job? = null
     private var liveSession: GeminiLiveSession? = null
 
     @Volatile
@@ -93,14 +100,20 @@ class TherapyViewModel(application: Application) : AndroidViewModel(application)
     init {
         val initialConfig = configRepository.loadConfig()
         val initialKey = configRepository.loadApiKey()
+        val cachedCatalog = configRepository.loadDiscoveredCatalog()
         _uiState.update {
             it.copy(
                 config = initialConfig,
                 activeLiveModel = initialConfig.liveModel,
-                apiKey = initialKey
+                apiKey = initialKey,
+                discoveredCatalog = cachedCatalog,
+                modelCatalogMessage = cachedCatalog?.let { cat ->
+                    "Auto-detected ${cat.textModels.size} text & ${cat.liveModels.size} live models"
+                }
             )
         }
         if (initialKey.isNotBlank()) {
+            refreshProviderModels(apiKeyOverride = initialKey, silentOnError = true)
             startNewSession()
         }
     }
@@ -194,11 +207,93 @@ class TherapyViewModel(application: Application) : AndroidViewModel(application)
             )
         }
 
+        if (keyJustAdded || keyChanged) {
+            refreshProviderModels(apiKeyOverride = trimmedKey, silentOnError = true)
+        }
+
         if (previousState.isLiveActive && (liveSettingsChanged || keyChanged)) {
             stopLiveVoiceSession(addNotice = false)
             startLiveVoiceSession()
         } else if (keyJustAdded || (keyChanged && _uiState.value.messages.isEmpty())) {
             startNewSession()
+        }
+    }
+
+    fun refreshProviderModels(
+        apiKeyOverride: String? = null,
+        silentOnError: Boolean = false
+    ) {
+        val keyToUse = (apiKeyOverride ?: _uiState.value.apiKey).trim()
+        if (keyToUse.isEmpty()) {
+            if (!silentOnError) {
+                _uiState.update {
+                    it.copy(modelCatalogMessage = "Paste your Gemini API key above first to detect models.")
+                }
+            }
+            return
+        }
+
+        catalogJob?.cancel()
+        _uiState.update {
+            it.copy(
+                isLoadingModels = true,
+                modelCatalogMessage = "Detecting available models from Gemini API..."
+            )
+        }
+
+        catalogJob = viewModelScope.launch {
+            try {
+                val catalog = modelCatalog.fetchModels(keyToUse)
+                configRepository.saveDiscoveredCatalog(catalog)
+
+                val currentCfg = _uiState.value.config
+                val discoveredTextIds = catalog.textModels.map { it.id }.toSet()
+                val discoveredLiveIds = catalog.liveModels.map { it.id }.toSet()
+
+                val resolvedTextModel = if (discoveredTextIds.isNotEmpty() && currentCfg.model !in discoveredTextIds) {
+                    catalog.textModels.first().id
+                } else {
+                    currentCfg.model
+                }
+                val resolvedLiveModel = if (discoveredLiveIds.isNotEmpty() && currentCfg.liveModel !in discoveredLiveIds) {
+                    catalog.liveModels.first().id
+                } else {
+                    currentCfg.liveModel
+                }
+
+                val updatedCfg = if (resolvedTextModel != currentCfg.model || resolvedLiveModel != currentCfg.liveModel) {
+                    currentCfg.copy(model = resolvedTextModel, liveModel = resolvedLiveModel).also {
+                        configRepository.saveConfig(it)
+                    }
+                } else {
+                    currentCfg
+                }
+
+                _uiState.update { state ->
+                    state.copy(
+                        config = updatedCfg,
+                        activeLiveModel = if (state.isLiveActive) state.activeLiveModel else updatedCfg.liveModel,
+                        discoveredCatalog = catalog,
+                        isLoadingModels = false,
+                        modelCatalogMessage = "Auto-detected ${catalog.textModels.size} text & ${catalog.liveModels.size} live models"
+                    )
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Exception) {
+                _uiState.update { state ->
+                    state.copy(
+                        isLoadingModels = false,
+                        modelCatalogMessage = if (silentOnError) {
+                            state.discoveredCatalog?.let { cat ->
+                                "Cached: ${cat.textModels.size} text & ${cat.liveModels.size} live models"
+                            }
+                        } else {
+                            e.message ?: "Could not fetch model list from provider."
+                        }
+                    )
+                }
+            }
         }
     }
 

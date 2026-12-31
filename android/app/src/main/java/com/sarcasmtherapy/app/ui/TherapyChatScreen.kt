@@ -348,6 +348,10 @@ fun TherapyChatScreen(
         SettingsBottomSheet(
             currentApiKey = uiState.apiKey,
             currentConfig = uiState.config,
+            discoveredCatalog = uiState.discoveredCatalog,
+            isLoadingModels = uiState.isLoadingModels,
+            modelCatalogMessage = uiState.modelCatalogMessage,
+            onRefreshModels = { draftKey -> viewModel.refreshProviderModels(apiKeyOverride = draftKey) },
             onDismiss = { viewModel.setShowSettings(false) },
             onResetDefaults = { viewModel.resetConfigDefaults() },
             onSave = { key, cfg -> viewModel.saveSettings(key, cfg) }
