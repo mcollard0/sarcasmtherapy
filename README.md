@@ -96,6 +96,15 @@ Therapy mode on (Text mode). Type 'exit', 'quit', or 'stop' to end.
 ```
 
 ### 3. Android App (Text + Gemini Live Voice · No STT/TTS)
+
+#### Mobile interface preview
+
+DBT mode in the Android app, showing the active Gemini model, the non-clinical disclaimer, conversation controls, and the chat composer.
+
+<p align="center">
+  <img src="./docs/images/sarcasmtherapy-voice-mode.jpg" alt="Sarcasm Therapy Android app in DBT mode with Gemini 2.5 Flash" width="360" />
+</p>
+
 An Android app lives in [`android/`](./android), built with **Kotlin**, **Jetpack Compose (Material 3)**, **Gemini REST SSE streaming** (Text mode, `gemini-2.5-flash`), and **Gemini Live API `BidiGenerateContent` WebSockets** (Live Voice mode, `gemini-live-1` / `gemini-4-live`).
 
 - **Features**:
